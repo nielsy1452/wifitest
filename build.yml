@@ -1,0 +1,195 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/com/niels/wifitest
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "WifiTest"
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.niels.wifitest'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.niels.wifitest'
+                  minSdk 21
+                  targetSdk 28
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+              lint { abortOnError false; checkReleaseBuilds false }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+              <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+              <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+              <uses-feature android:name="android.software.leanback" android:required="false" />
+              <application android:label="Wifi Test">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                          <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/niels/wifitest/MainActivity.java <<'EOF'
+          package com.niels.wifitest;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.net.wifi.WifiConfiguration;
+          import android.net.wifi.WifiEnterpriseConfig;
+          import android.net.wifi.WifiManager;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.text.InputType;
+          import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+
+          public class MainActivity extends Activity {
+
+              private TextView status;
+              private EditText ssidField, userField, passField;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  LinearLayout layout = new LinearLayout(this);
+                  layout.setOrientation(LinearLayout.VERTICAL);
+                  layout.setPadding(48, 48, 48, 48);
+
+                  TextView info = new TextView(this);
+                  info.setTextSize(18);
+                  info.setText("Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n"
+                          + "Toestel: " + Build.MANUFACTURER + " " + Build.MODEL + "\n");
+                  layout.addView(info);
+
+                  ssidField = field(layout, "Netwerknaam", InputType.TYPE_CLASS_TEXT);
+                  ssidField.setText("SMARTEYE-Secure");
+                  userField = field(layout, "SmartEye-gebruikersnaam", InputType.TYPE_CLASS_TEXT);
+                  passField = field(layout, "SmartEye-wachtwoord",
+                          InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+
+                  button(layout, "1. Voeg netwerk toe (PEAP / MSCHAPv2)", () -> addEnterpriseNetwork());
+                  button(layout, "2. Open Android wifi-instellingen", () -> open(Settings.ACTION_WIFI_SETTINGS));
+                  button(layout, "3. Open alle Android-instellingen", () -> open(Settings.ACTION_SETTINGS));
+
+                  status = new TextView(this);
+                  status.setTextSize(16);
+                  status.setPadding(0, 32, 0, 0);
+                  layout.addView(status);
+
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(layout);
+                  setContentView(scroll);
+              }
+
+              private EditText field(LinearLayout parent, String hint, int type) {
+                  EditText e = new EditText(this);
+                  e.setHint(hint);
+                  e.setInputType(type);
+                  e.setSingleLine(true);
+                  parent.addView(e);
+                  return e;
+              }
+
+              private void button(LinearLayout parent, String label, Runnable action) {
+                  Button b = new Button(this);
+                  b.setText(label);
+                  b.setOnClickListener(v -> action.run());
+                  parent.addView(b);
+              }
+
+              private void open(String action) {
+                  try {
+                      startActivity(new Intent(action));
+                  } catch (Exception e) {
+                      status.setText("Niet beschikbaar op dit toestel: " + e.getMessage());
+                  }
+              }
+
+              @SuppressWarnings("deprecation")
+              private void addEnterpriseNetwork() {
+                  try {
+                      WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                      if (!wm.isWifiEnabled()) wm.setWifiEnabled(true);
+
+                      WifiEnterpriseConfig ent = new WifiEnterpriseConfig();
+                      ent.setEapMethod(WifiEnterpriseConfig.Eap.PEAP);
+                      ent.setPhase2Method(WifiEnterpriseConfig.Phase2.MSCHAPV2);
+                      ent.setIdentity(userField.getText().toString().trim());
+                      ent.setPassword(passField.getText().toString());
+
+                      WifiConfiguration conf = new WifiConfiguration();
+                      conf.SSID = "\"" + ssidField.getText().toString().trim() + "\"";
+                      conf.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.WPA_EAP);
+                      conf.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.IEEE8021X);
+                      conf.enterpriseConfig = ent;
+
+                      int id = wm.addNetwork(conf);
+                      if (id == -1) {
+                          status.setText("Mislukt: het systeem weigert het netwerk (-1).\n"
+                                  + "Probeer knop 2 of 3 om de verborgen instellingen te openen.");
+                          return;
+                      }
+                      wm.enableNetwork(id, true);
+                      wm.saveConfiguration();
+                      wm.reconnect();
+                      status.setText("Toegevoegd (id " + id + "). Wacht 10-20 seconden en kijk naar het wifi-icoon.");
+                  } catch (Exception e) {
+                      status.setText("Fout: " + e);
+                  }
+              }
+          }
+          EOF
+
+      - name: Build
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wifitest-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
